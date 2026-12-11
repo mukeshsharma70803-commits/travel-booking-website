@@ -1,0 +1,106 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+
+    // Role-based Admin check: looks up Firestore admins collection or authenticated administrator email
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email != null && request.auth.token.email.lower() in [
+          'badgujarhemant96@gmail.com',
+          'mukesh.sharma@letstravel.co.in',
+          'riken.raval@letstravel.co.in',
+          'chandan.yadav@letstravel.co.in'
+        ])
+      );
+    }
+
+    // Destinations collection: Publicly readable; writable ONLY by authorized admins
+    match /destinations/{destinationId} {
+      allow read: if isValidId(destinationId);
+      allow write: if isAdmin();
+    }
+
+    // Package transport & facilities configurations
+    match /package_configs/{destinationId} {
+      allow read: if isValidId(destinationId);
+      allow write: if isAdmin();
+    }
+
+    // Bookings collection: Users can only read & manage their own reservations; admins manage all
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && (
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if (
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() &&
+        isValidId(bookingId) &&
+        request.resource.data.userId == request.auth.uid;
+      allow update: if isValidId(bookingId) && (
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Payments collection: Financial records; users read their own payments; admins audit all
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if (
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() &&
+        isValidId(paymentId) &&
+        request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // Users collection: Traveler profile directory; users read/write their own; admins view all
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        (isSignedIn() && request.auth.uid == userId) ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && (
+        (isSignedIn() && request.auth.uid == userId) ||
+        isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Admin Users collection: Restricted exclusively to authorized administrative personnel
+    match /admins/{adminId} {
+      allow read: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Emergency Requests collection: 24/7 SOS traveler assistance inquiries
+    // Anyone (including stranded guest travelers) can create an SOS request; admins read & dispatch
+    match /emergency_requests/{requestId} {
+      allow create: if isValidId(requestId);
+      allow read, update, delete: if isAdmin();
+    }
+  }
+}
